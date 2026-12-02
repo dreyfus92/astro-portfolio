@@ -14,72 +14,103 @@ const cmdOverrides: Record<string, string> = {
   studiocms: 'npm create studiocms@latest',
 }
 
-/* static fallback when the pinned-repos service is down */
+/* snapshot of the pinned repos, served when github can't be reached */
 const fallbackProjects: Project[] = [
   {
     name: 'clack',
-    description:
-      'Effortlessly build beautiful command-line apps. Prompts people actually enjoy.',
+    description: 'Effortlessly build beautiful command-line apps',
     link: 'https://github.com/bombshell-dev/clack',
     meta: 'TypeScript · bombshell-dev',
     cmd: 'npm i @clack/prompts',
     langColor: '#3178c6',
   },
   {
-    name: 'e18e/cli',
+    name: 'module-replacements',
     description:
-      'A powerful CLI for analyzing and optimizing your JS/TS projects.',
-    link: 'https://github.com/e18e/cli',
+      'A manifest of JS modules and their more modern/active replacements',
+    link: 'https://github.com/e18e/module-replacements',
     meta: 'TypeScript · e18e',
-    cmd: 'npx @e18e/cli analyze',
+    cmd: 'gh repo clone e18e/module-replacements',
     langColor: '#3178c6',
   },
   {
     name: 'studiocms',
     description:
-      'Astro-native headless CMS, built from the ground up by and for the Astro community.',
+      'Dedicated SSR (Server-side-rendered) Astro native Headless CMS, built from the ground up for the Astro community and by Astro community members',
     link: 'https://github.com/withstudiocms/studiocms',
     meta: 'TypeScript · withstudiocms',
     cmd: 'npm create studiocms@latest',
     langColor: '#3178c6',
   },
   {
-    name: 'docs maintainership',
-    description:
-      'Astro Docs, Starlight and Tauri Docs. The unglamorous work that decides whether anyone can use the glamorous work.',
+    name: 'docs',
+    description: 'Astro documentation',
     link: 'https://github.com/withastro/docs',
-    meta: 'MDX · withastro · tauri-apps',
+    meta: 'MDX · withastro',
     cmd: 'gh repo clone withastro/docs',
+    langColor: '#fcb32c',
+  },
+  {
+    name: 'starlight',
+    description:
+      '🌟 Build beautiful, accessible, high-performance documentation websites with Astro',
+    link: 'https://github.com/withastro/starlight',
+    meta: 'TypeScript · withastro',
+    cmd: 'gh repo clone withastro/starlight',
+    langColor: '#3178c6',
+  },
+  {
+    name: 'tauri-docs',
+    description: 'The source for all Tauri project documentation.',
+    link: 'https://github.com/tauri-apps/tauri-docs',
+    meta: 'MDX · tauri-apps',
+    cmd: 'gh repo clone tauri-apps/tauri-docs',
     langColor: '#fcb32c',
   },
 ]
 
-type PinnedRepo = {
-  owner: string
-  repo: string
-  description: string
-  language: string
-  languageColor: string
+const entities: Record<string, string> = {
+  '&amp;': '&',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&quot;': '"',
+  '&#39;': "'",
 }
 
+/* github has no unauthenticated api for pinned repos, so read them off the
+   profile page */
 async function fetchPinned(): Promise<Project[]> {
-  const res = await fetch(
-    'https://gh-pinned-repos-tsj7ta5xfhep.deno.dev/?username=dreyfus92',
-    { signal: AbortSignal.timeout(3000) },
-  )
-  if (!res.ok) throw new Error(`pinned repos: ${res.status}`)
-  const repos: PinnedRepo[] = await res.json()
-  return repos.map((r) => {
-    const owner = r.owner.replace(/\/+$/, '')
-    return {
-      name: r.repo,
-      description: r.description,
-      link: `https://github.com/${owner}/${r.repo}`,
-      meta: `${r.language} · ${owner}`,
-      cmd: cmdOverrides[r.repo] ?? `gh repo clone ${owner}/${r.repo}`,
-      langColor: r.languageColor,
-    }
+  const res = await fetch('https://github.com/dreyfus92', {
+    headers: { 'User-Agent': 'paulvall.dev' },
+    signal: AbortSignal.timeout(3000),
   })
+  if (!res.ok) throw new Error(`pinned repos: ${res.status}`)
+  const html = await res.text()
+  const projects = html
+    .split('js-pinned-item-list-item')
+    .slice(1)
+    .map((item) => {
+      const pick = (re: RegExp) => re.exec(item)?.[1]?.trim() ?? ''
+      const link = /href="\/([\w.-]+)\/([\w.-]+)"/.exec(item)
+      if (!link) throw new Error('pinned repos: unexpected markup')
+      const [, owner, repo] = link
+      const language = pick(/itemprop="programmingLanguage">([^<]+)</)
+      return {
+        name: repo,
+        description: pick(/pinned-item-desc[^>]*>([^<]*)</).replace(
+          /&(?:amp|lt|gt|quot|#39);/g,
+          (entity) => entities[entity],
+        ),
+        link: `https://github.com/${owner}/${repo}`,
+        meta: [language, owner].filter(Boolean).join(' · '),
+        cmd: cmdOverrides[repo] ?? `gh repo clone ${owner}/${repo}`,
+        langColor:
+          pick(/repo-language-color" style="background-color: ([^"]+)"/) ||
+          'currentColor',
+      }
+    })
+  if (projects.length === 0) throw new Error('pinned repos: none found')
+  return projects
 }
 
 /* module-scope cache: only the first request after a cold start waits on the
