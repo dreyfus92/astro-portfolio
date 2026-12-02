@@ -11,6 +11,7 @@ type Project = {
 const cmdOverrides: Record<string, string> = {
   clack: 'npm i @clack/prompts',
   cli: 'npx @e18e/cli analyze',
+  'module-replacements': 'npm i module-replacements',
   studiocms: 'npm create studiocms@latest',
 }
 
@@ -30,7 +31,7 @@ const fallbackProjects: Project[] = [
       'A manifest of JS modules and their more modern/active replacements',
     link: 'https://github.com/e18e/module-replacements',
     meta: 'TypeScript · e18e',
-    cmd: 'gh repo clone e18e/module-replacements',
+    cmd: 'npm i module-replacements',
     langColor: '#3178c6',
   },
   {
