@@ -12,6 +12,7 @@ const cmdOverrides: Record<string, string> = {
   clack: 'npm i @clack/prompts',
   cli: 'npx @e18e/cli analyze',
   'module-replacements': 'npm i module-replacements',
+  starlight: 'npx astro add starlight',
   studiocms: 'npm create studiocms@latest',
 }
 
@@ -57,7 +58,7 @@ const fallbackProjects: Project[] = [
       '🌟 Build beautiful, accessible, high-performance documentation websites with Astro',
     link: 'https://github.com/withastro/starlight',
     meta: 'TypeScript · withastro',
-    cmd: 'gh repo clone withastro/starlight',
+    cmd: 'npx astro add starlight',
     langColor: '#3178c6',
   },
   {
