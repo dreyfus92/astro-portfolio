@@ -1,3 +1,5 @@
+import { GITHUB_TOKEN } from 'astro:env/server'
+
 type Project = {
   name: string
   description: string
@@ -71,48 +73,63 @@ const fallbackProjects: Project[] = [
   },
 ]
 
-const entities: Record<string, string> = {
-  '&amp;': '&',
-  '&lt;': '<',
-  '&gt;': '>',
-  '&quot;': '"',
-  '&#39;': "'",
+/* pinned repos are only exposed by the graphql api, which needs a token;
+   without one the snapshot above is served */
+const pinnedQuery = `{
+  user(login: "dreyfus92") {
+    pinnedItems(first: 6, types: REPOSITORY) {
+      nodes {
+        ... on Repository {
+          name
+          description
+          url
+          owner { login }
+          primaryLanguage { name color }
+        }
+      }
+    }
+  }
+}`
+
+type PinnedResponse = {
+  data?: {
+    user?: {
+      pinnedItems: {
+        nodes: {
+          name: string
+          description: string | null
+          url: string
+          owner: { login: string }
+          primaryLanguage: { name: string; color: string | null } | null
+        }[]
+      }
+    }
+  }
 }
 
-/* github has no unauthenticated api for pinned repos, so read them off the
-   profile page */
 async function fetchPinned(): Promise<Project[]> {
-  const res = await fetch('https://github.com/dreyfus92', {
-    headers: { 'User-Agent': 'paulvall.dev' },
+  if (!GITHUB_TOKEN) throw new Error('pinned repos: GITHUB_TOKEN is not set')
+  const res = await fetch('https://api.github.com/graphql', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${GITHUB_TOKEN}`,
+      'User-Agent': 'paulvall.dev',
+    },
+    body: JSON.stringify({ query: pinnedQuery }),
     signal: AbortSignal.timeout(3000),
   })
   if (!res.ok) throw new Error(`pinned repos: ${res.status}`)
-  const html = await res.text()
-  const projects = html
-    .split('js-pinned-item-list-item')
-    .slice(1)
-    .map((item) => {
-      const pick = (re: RegExp) => re.exec(item)?.[1]?.trim() ?? ''
-      const link = /href="\/([\w.-]+)\/([\w.-]+)"/.exec(item)
-      if (!link) throw new Error('pinned repos: unexpected markup')
-      const [, owner, repo] = link
-      const language = pick(/itemprop="programmingLanguage">([^<]+)</)
-      return {
-        name: repo,
-        description: pick(/pinned-item-desc[^>]*>([^<]*)</).replace(
-          /&(?:amp|lt|gt|quot|#39);/g,
-          (entity) => entities[entity],
-        ),
-        link: `https://github.com/${owner}/${repo}`,
-        meta: [language, owner].filter(Boolean).join(' · '),
-        cmd: cmdOverrides[repo] ?? `gh repo clone ${owner}/${repo}`,
-        langColor:
-          pick(/repo-language-color" style="background-color: ([^"]+)"/) ||
-          'currentColor',
-      }
-    })
-  if (projects.length === 0) throw new Error('pinned repos: none found')
-  return projects
+  const { data }: PinnedResponse = await res.json()
+  const repos = data?.user?.pinnedItems.nodes
+  if (!repos?.length) throw new Error('pinned repos: none found')
+  return repos.map((r) => ({
+    name: r.name,
+    description: r.description ?? '',
+    link: r.url,
+    meta: [r.primaryLanguage?.name, r.owner.login].filter(Boolean).join(' · '),
+    cmd: cmdOverrides[r.name] ?? `gh repo clone ${r.owner.login}/${r.name}`,
+    langColor: r.primaryLanguage?.color ?? 'currentColor',
+  }))
 }
 
 /* module-scope cache: only the first request after a cold start waits on the
