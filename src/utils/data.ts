@@ -1,3 +1,5 @@
+import { GITHUB_TOKEN } from 'astro:env/server'
+
 type Project = {
   name: string
   description: string
@@ -11,75 +13,123 @@ type Project = {
 const cmdOverrides: Record<string, string> = {
   clack: 'npm i @clack/prompts',
   cli: 'npx @e18e/cli analyze',
+  'module-replacements': 'npm i module-replacements',
+  starlight: 'npx astro add starlight',
   studiocms: 'npm create studiocms@latest',
 }
 
-/* static fallback when the pinned-repos service is down */
+/* snapshot of the pinned repos, served when github can't be reached */
 const fallbackProjects: Project[] = [
   {
     name: 'clack',
-    description:
-      'Effortlessly build beautiful command-line apps. Prompts people actually enjoy.',
+    description: 'Effortlessly build beautiful command-line apps',
     link: 'https://github.com/bombshell-dev/clack',
     meta: 'TypeScript · bombshell-dev',
     cmd: 'npm i @clack/prompts',
     langColor: '#3178c6',
   },
   {
-    name: 'e18e/cli',
+    name: 'module-replacements',
     description:
-      'A powerful CLI for analyzing and optimizing your JS/TS projects.',
-    link: 'https://github.com/e18e/cli',
+      'A manifest of JS modules and their more modern/active replacements',
+    link: 'https://github.com/e18e/module-replacements',
     meta: 'TypeScript · e18e',
-    cmd: 'npx @e18e/cli analyze',
+    cmd: 'npm i module-replacements',
     langColor: '#3178c6',
   },
   {
     name: 'studiocms',
     description:
-      'Astro-native headless CMS, built from the ground up by and for the Astro community.',
+      'Dedicated SSR (Server-side-rendered) Astro native Headless CMS, built from the ground up for the Astro community and by Astro community members',
     link: 'https://github.com/withstudiocms/studiocms',
     meta: 'TypeScript · withstudiocms',
     cmd: 'npm create studiocms@latest',
     langColor: '#3178c6',
   },
   {
-    name: 'docs maintainership',
-    description:
-      'Astro Docs, Starlight and Tauri Docs. The unglamorous work that decides whether anyone can use the glamorous work.',
+    name: 'docs',
+    description: 'Astro documentation',
     link: 'https://github.com/withastro/docs',
-    meta: 'MDX · withastro · tauri-apps',
+    meta: 'MDX · withastro',
     cmd: 'gh repo clone withastro/docs',
+    langColor: '#fcb32c',
+  },
+  {
+    name: 'starlight',
+    description:
+      '🌟 Build beautiful, accessible, high-performance documentation websites with Astro',
+    link: 'https://github.com/withastro/starlight',
+    meta: 'TypeScript · withastro',
+    cmd: 'npx astro add starlight',
+    langColor: '#3178c6',
+  },
+  {
+    name: 'tauri-docs',
+    description: 'The source for all Tauri project documentation.',
+    link: 'https://github.com/tauri-apps/tauri-docs',
+    meta: 'MDX · tauri-apps',
+    cmd: 'gh repo clone tauri-apps/tauri-docs',
     langColor: '#fcb32c',
   },
 ]
 
-type PinnedRepo = {
-  owner: string
-  repo: string
-  description: string
-  language: string
-  languageColor: string
+/* pinned repos are only exposed by the graphql api, which needs a token;
+   without one the snapshot above is served */
+const pinnedQuery = `{
+  user(login: "dreyfus92") {
+    pinnedItems(first: 6, types: REPOSITORY) {
+      nodes {
+        ... on Repository {
+          name
+          description
+          url
+          owner { login }
+          primaryLanguage { name color }
+        }
+      }
+    }
+  }
+}`
+
+type PinnedResponse = {
+  data?: {
+    user?: {
+      pinnedItems: {
+        nodes: {
+          name: string
+          description: string | null
+          url: string
+          owner: { login: string }
+          primaryLanguage: { name: string; color: string | null } | null
+        }[]
+      }
+    }
+  }
 }
 
 async function fetchPinned(): Promise<Project[]> {
-  const res = await fetch(
-    'https://gh-pinned-repos-tsj7ta5xfhep.deno.dev/?username=dreyfus92',
-    { signal: AbortSignal.timeout(3000) },
-  )
-  if (!res.ok) throw new Error(`pinned repos: ${res.status}`)
-  const repos: PinnedRepo[] = await res.json()
-  return repos.map((r) => {
-    const owner = r.owner.replace(/\/+$/, '')
-    return {
-      name: r.repo,
-      description: r.description,
-      link: `https://github.com/${owner}/${r.repo}`,
-      meta: `${r.language} · ${owner}`,
-      cmd: cmdOverrides[r.repo] ?? `gh repo clone ${owner}/${r.repo}`,
-      langColor: r.languageColor,
-    }
+  if (!GITHUB_TOKEN) throw new Error('pinned repos: GITHUB_TOKEN is not set')
+  const res = await fetch('https://api.github.com/graphql', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${GITHUB_TOKEN}`,
+      'User-Agent': 'paulvall.dev',
+    },
+    body: JSON.stringify({ query: pinnedQuery }),
+    signal: AbortSignal.timeout(3000),
   })
+  if (!res.ok) throw new Error(`pinned repos: ${res.status}`)
+  const { data }: PinnedResponse = await res.json()
+  const repos = data?.user?.pinnedItems.nodes
+  if (!repos?.length) throw new Error('pinned repos: none found')
+  return repos.map((r) => ({
+    name: r.name,
+    description: r.description ?? '',
+    link: r.url,
+    meta: [r.primaryLanguage?.name, r.owner.login].filter(Boolean).join(' · '),
+    cmd: cmdOverrides[r.name] ?? `gh repo clone ${r.owner.login}/${r.name}`,
+    langColor: r.primaryLanguage?.color ?? 'currentColor',
+  }))
 }
 
 /* module-scope cache: only the first request after a cold start waits on the
