@@ -1,0 +1,188 @@
+---
+title: 'semantic rot'
+description:
+  'i came across the term semantic rot and went looking for what it means. on
+  words that outlive their meaning, context compaction, and why handoff notes
+  are worth writing.'
+pubDate: 2026-12-11
+draft: false
+cover: '@assets/posts/semantic-rot/cover-compaction.png'
+coverAlt:
+  'terminal output of a compact command run four times, where a note that says
+  retry 3 times, the api limit is 60/min shrinks pass by pass until it reads
+  nothing to do'
+---
+
+i recently came across an article that used a term i hadn't seen before,
+semantic rot.
+
+{/* todo: link the article above */}
+
+it stuck with me, so i went and did some research. turns out almost nobody uses
+the term. the problem it describes is everywhere though.
+
+the short version is that a piece of text keeps saying something after it
+stopped being true, and everything around it keeps working anyway.
+
+## looking for the word
+
+as far as i can tell the term doesn't come from anywhere official. i searched
+for a definition and didn't find one, no paper and no thread that uses it as a
+term. what i found instead were its neighbors.
+
+[software rot](https://en.wikipedia.org/wiki/Software_rot) is behavior breaking
+as the world changes around the code. raul vega at thoughtworks wrote in may
+about
+[semantic drift](https://www.thoughtworks.com/en-au/insights/blog/data-strategy/semantic-drift-stewarding-meaning-ai):
+"the distance between a technical implementation and its real-world meaning
+increases over time". his example is a status field that picks up a second job
+as a fraud flag. martin fowler described
+[semantic diffusion](https://martinfowler.com/bliki/SemanticDiffusion.html) back
+in december 2006, where a term gets coined with a good definition and then
+spreads until the definition is gone. "agile" was his example. and chroma's
+[context rot](https://www.trychroma.com/research/context-rot) report from july
+2025 ran 18 models and found every single one got less reliable as its input
+grew.
+
+none of those is quite it, so here's the definition i ended up with. semantic
+rot is the gap that grows between what a piece of text says and what the thing
+it labels actually does, while everything keeps working. the text can be a
+variable name, a comment, a readme, a number in a sentence, an `AGENTS.md`.
+
+the "keeps working" part is why i'd call it rot and not a bug. a bug eventually
+breaks something and you hear about it.
+
+## why nothing catches it
+
+cody clark has
+[the cleanest explanation](https://codyoh.substack.com/p/documentation-rots-some-kinds-rot)
+i've read. structured text, like a schema or a version field, rots slowly
+because "something downstream depends on" it. get it wrong and a build breaks.
+narrative text drifts because "nothing downstream depends on the exact words".
+
+nothing imports a readme, and i've never seen a test that asserts a comment
+still describes the function under it. if meaning is only written down and never
+executed, nobody's checking on it.
+
+someone did measure this. in a june preprint, christoph treude and sebastian
+baltes
+[pointed a readme checker at agent instruction files](https://arxiv.org/abs/2606.09090),
+the `CLAUDE.md` and `AGENTS.md` kind, 612 files across 356 repositories. in 82
+of those repositories, 23%, at least one file referenced code that no longer
+existed. they're careful to call it "a feasibility signal rather than a precise
+prevalence", and when they checked 50 flagged references by hand only 32 were
+real. keep in mind these files barely existed two years ago, so that's a lot of
+drift in very little time.
+
+agents make it matter more, because agents believe text. someone who's been on
+the team for a while knows `status` also means fraud. an agent reads the name
+and acts on it. vega's line about ai-written drift is that it's "syntactically
+perfect", so it doesn't even have the smell that used to warn us.
+
+## it happens inside a session too
+
+what i didn't expect is that the same thing happens inside a single conversation
+with an agent.
+
+long sessions fill the context window. the standard fix is compaction, which
+anthropic
+[defines](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents)
+as "taking a conversation nearing the context window limit, summarizing its
+contents, and reinitiating a new context window with the summary". from then on
+the agent works from a description of what happened, not from the thing itself.
+
+and a description can go stale like any other text. amp's team
+[put it bluntly](https://ampcode.com/news/handoff) when they removed compaction
+in october 2025: "whether that summary contains exactly what you think it should
+is up to the agent". run long enough and you're "stacking summary on top of
+summary". one [paper](https://arxiv.org/abs/2605.23296) measured four models and
+found that when the input grew 48 times, from 2,000 tokens to 96,000, the
+summary only grew about 3 times. so most of it just gets dropped. a
+[post from trida ai](https://dev.to/tridaai/compaction-is-a-lossy-handoff-1omi)
+names what goes first: decisions "arrive without their reasons", "exact figures
+get rounded into adjectives", and open questions "come back sounding settled".
+
+i got a small live demo of this while i was fixing a couple of things on this
+site. the session got compacted, and afterwards the agent told me its own
+summary still listed a reply as pending, one it had already sent me with a link
+to an issue and everything. it was harmless. it was also exactly what this post
+is about, a line of text saying something that wasn't true anymore while nothing
+failed.
+
+in september i wrote about
+[a sort order whose reason got lost in a rewrite](/posts/we-need-time-to-assimilate).
+naur's point was that code is a lossy artifact of the theory in someone's head.
+by that logic a compaction summary is a lossy artifact of a lossy artifact.
+
+## handoff
+
+the answer a few tools have landed on is to stop summarizing in place.
+[bb](https://github.com/get-bb/bb), a coding harness, calls it handoff. you
+start a new thread that references the old one, and the old one stays intact.
+amp shipped [the same idea](https://ampcode.com/news/handoff) on october
+23, 2025. you name the next goal, the agent drafts a brief with the relevant
+files, and you read and edit it before it's sent.
+
+the new thread isn't really the point for me. i like that i get to pick the
+moment, at the end of a task and not whenever the window hits 90%. i like that a
+human reads the brief, because that's the only step where someone can say
+"that's not what we decided". and the original thread is still there, so when
+the brief turns out to be wrong i can go back and check.
+
+the cheaper version of this is taking notes. anthropic calls it structured
+note-taking, where the agent "regularly writes notes persisted to memory outside
+of the context window". a `NOTES.md` written while the exact value is still on
+screen beats a summary written at the limit. semih erdogan's
+[`HANDOFF.md` template](https://dev.to/semiherdogan/context-rollovers-without-compact-338l)
+is a good list of what belongs in one: current goal, current state, key
+decisions, files changed, failed attempts, open tasks, next concrete step.
+
+## to be fair
+
+amp took handoff back out. on may 6 their
+[rebuilt cli](https://ampcode.com/news/neo) announced "handoff is out.
+compaction is in", because "today's leading frontier models are great at
+handling compaction" and many small connected threads weren't worth the
+complexity. they see way more sessions than i ever will, so i take that
+seriously.
+
+and a handoff brief is still a summary written by a model, so it loses things
+the same way. i couldn't find anyone who has measured handoff against
+compaction. treat the section above as what people do. i can't show you it works
+better.
+
+## what actually helps
+
+it's the same move at both scales, getting the meaning out of prose that nobody
+checks and into something that gets checked.
+
+in a repo that means moving the fact into something that executes, like a type
+or a test with the business rule in its name, so that something goes red when
+it's wrong. it means linking to the source or generating from it, so you're not
+restating it by hand. and for the numbers you can't compute, put a date next to
+them. a download count typed into a sentence starts going stale the day you
+commit it.
+
+fallbacks deserve their own mention. one that quietly returns plausible data
+hides the failure from the only person who could fix it, so make yours log
+something.
+
+in a session it means writing the notes before the window fills, with the
+reasons and the exact values in them, handing off when a task ends, and actually
+reading the brief before you send it.
+
+none of this is automatic. a green build only tells me the code agrees with
+itself, and whether the words around it are still true is something i have to go
+and check. that takes time, which is pretty much where i ended up in september
+too.
+
+## further reading
+
+- [raul vega, semantic drift and semantic integrity](https://www.thoughtworks.com/en-au/insights/blog/data-strategy/semantic-drift-stewarding-meaning-ai)
+- [cody clark, documentation rots. some kinds rot faster than others.](https://codyoh.substack.com/p/documentation-rots-some-kinds-rot)
+- [treude and baltes, context rot in ai-assisted software development](https://arxiv.org/abs/2606.09090)
+- [chroma, context rot: how increasing input tokens impacts llm performance](https://www.trychroma.com/research/context-rot)
+- [anthropic, effective context engineering for ai agents](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents)
+- [amp, handoff (no more compaction)](https://ampcode.com/news/handoff)
+- [amp, amp, rebuilt](https://ampcode.com/news/neo)
+- [martin fowler, semantic diffusion (2006)](https://martinfowler.com/bliki/SemanticDiffusion.html)
